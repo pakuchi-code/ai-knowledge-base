@@ -1,8 +1,10 @@
 from pathlib import Path
 
 from app.process.import_.agent.state import ImportGraphState
+from app.shared.runtime.logger import step_log
 
 
+@step_log("resolve_input_file")
 def resolve_input_file(state: ImportGraphState) -> ImportGraphState:
     """
     入口识别服务：
@@ -41,6 +43,7 @@ def resolve_input_file(state: ImportGraphState) -> ImportGraphState:
     #               2.Path(__file__)[对象]  -〉当前文件的Path对象
     #               3.Path(地址) 对象的属性或者函数
     local_file_path: Path = Path(local_file_path)
+    print(local_file_path,'Path处理的结果')
     file_title: str = local_file_path.stem
 
     # 更新state并返回即可
