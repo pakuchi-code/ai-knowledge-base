@@ -20,14 +20,14 @@ def resolve_input_file(state: ImportGraphState) -> ImportGraphState:
 
     # 判断文件类型，后缀名（.md / .pdf）
     # md
-    if local_file_path.lower().endswith(".pdf"):
+    if local_file_path.lower().endswith(".md"):
         # 判断可以多写，但是这四个字段是核心
         state["md_path"] = local_file_path
         state["pdf_path"] = None
         state["is_md_read_enabled"] = True
         state["is_pdf_read_enabled"] = False
     #     pdf
-    elif local_file_path.lower().endswith(".md"):
+    elif local_file_path.lower().endswith(".pdf"):
         state["md_path"] = None
         state["pdf_path"] = local_file_path
         state["is_md_read_enabled"] = False

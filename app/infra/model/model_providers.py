@@ -1,4 +1,4 @@
-from app.shared.model import get_llm_client
+from app.shared.model import get_llm_client, generate_embeddings
 
 
 class ModelProvider:
@@ -9,6 +9,10 @@ class ModelProvider:
     # 2.获取视觉模型
     def vision_model(self, model_name: str | None = None, ):
         return get_llm_client(model=model_name)
+
+    #     3.嵌入式模型生成向量的函数
+    def create_embeddings(self,texts: list[str]) -> dict:
+        return generate_embeddings(texts)
 
 
 model_provider = ModelProvider()

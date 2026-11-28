@@ -35,7 +35,8 @@ def validate_data_and_content(state: ImportGraphState) -> tuple[str, str, Path]:
         state["file_title"] = file_title
 
     #           1.3 统一换行符号  md_content = md_content.replace("\r\n", "\n").replace("\r", "\n")
-    md_content: md_content.replace("\r\n", "\n").replace("\r", "\n")
+    md_content = md_content.replace("\r\n", "\n").replace("\r", "\n")
+    state["md_content"] = md_content
     #           1.4 返回三个参数即可
     return md_content, file_title, md_path_obj
 
@@ -49,7 +50,7 @@ def split_document_by_title(md_content: str, file_title: str) -> list[dict[str, 
     #           2.2 定义一个当前的标题和当前标题的行存储数据  current_title:str  , current_lines:list[str]  , is_code:bool = False
     current_title: str | None = None  # 当前正在处理的title
     current_lines: list[str] = []  # 当前正在处理的标题对应行
-    is_code: bool = False  # 是否在代码块中
+    fence: str | None = None  # 是否在代码块中，记录开启的围栏符号和长度
     is_continue_title: bool = False  # 是否为连续标题
     #           2.3 md_content按行切割 md_content_lines:list[str] = split(\n)
     md_content_lines = md_content.split("\n")
@@ -59,21 +60,27 @@ def split_document_by_title(md_content: str, file_title: str) -> list[dict[str, 
     for current_line in md_content_lines:
         #         额外判断空行
         current_line_stripped = current_line.strip()  # strip去掉当前行首尾的空白
-        if not current_line_stripped:
+        if not current_line_stripped and not current_lines:
             logger.debug(f"当前是{current_title}的空行，跳出处理")
             continue
         #           2.6 判断是否进入和跳出代码块 line.start_with("```" "~~~"):  is_code = not is_code
-        if current_line_stripped.startswith("```") or current_line_stripped.strip("~~~"):
-            is_code = not is_code
-            current_lines.append(current_line_stripped)
-            logger.debug(f"当前是{current_title}的代码块进入或者跳出行")
+        fence_match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", current_line)
+        if fence is not None or fence_match:
+            if fence_match:
+                marker, trailing = fence_match.groups()
+                if fence is None:
+                    fence = marker
+                elif marker[0] == fence[0] and len(marker) >= len(fence) and not trailing.strip():
+                    fence = None
+            current_lines.append(current_line)
+            is_continue_title = False
             continue
         #           2.7 如果是普通行 -> current_lines
 
         #           2.8 如果是标题行 & 不在代码块 -> current_title / current_linse  -> chunk {title,file_title,content ="\n",join(current_lines)} -> chunks
         #                          -> current_title -> 本次行  || current_linse = [标题行]
         # 当前不在代码块中并且覆盖标题的定义
-        if not is_code and re_line_title.match(current_line_stripped):
+        if re_line_title.match(current_line) and re.match(r"^ {0,3}#", current_line):
             #            碰到新的标题
             #            当前current_title / current_lines已经变旧
 
@@ -82,25 +89,15 @@ def split_document_by_title(md_content: str, file_title: str) -> list[dict[str, 
                 #     上一次内容存储的是标题！本次进入到了连续标题！连续标题
                 #    current_lines =[#标题 #标题2]
                 current_title = current_title + '\n' + current_line_stripped
-                title_list: list[str] = current_title.split('\n')
-                title_list.extend(current_lines[len(title_list) - 1:])
-                current_lines = title_list
-                current_lines.append(current_line_stripped)
+                current_lines.append(current_line)
                 # current_title = #标题\n#标题2
-
-                logger.debug(f"碰见连续标题，进行了标题和当前行泪人的累加")
-            # 2.孤儿数据 current_title为空，current_lines有数据
-            if not current_title and current_lines:
-                # current_lines <- 累加  - 不结算
-                # current_line_stripped 标题
-                # 行行行 标题 行行行 -〉content ->长切割 -〉 标题 \n 行行行 == 标题\n 行行行
-                temp_lines: list[str] = current_line_stripped
-                temp_lines.extend(current_lines)
-                current_lines = temp_lines
-
-                current_title = current_line_stripped
-                logger.debug(f"碰到了孤儿数据结算")
+                logger.debug("碰见连续标题，累加标题和当前行")
                 continue
+            # 2.孤儿数据 current_title为空，current_lines有数据
+            # 原思路：current_lines <- 累加  - 不结算
+            # current_line_stripped 标题
+            # 行行行 标题 行行行 -〉content ->长切割 -〉 标题 \n 行行行 == 标题\n 行行行
+            # 前言独立结算，保留它在第一个标题之前的位置。
             # 3.正常标题和数据 正常 = 之前有标题 = 存储的不是都标题
             # 结算 第一个标题 / 空标题
             if current_lines:
@@ -114,17 +111,19 @@ def split_document_by_title(md_content: str, file_title: str) -> list[dict[str, 
             is_continue_title = True
             #    current_line_stripped -> 新的标题
             current_title = current_line_stripped  # 新的标题覆盖旧标题
-            current_lines = [current_title]  # 新的行覆盖旧的行
+            current_lines = [current_line]  # 新的行覆盖旧的行
         else:
             #             普通行
-            is_continue_title = False
-            current_lines.append(current_line_stripped)
-            #           2.9 循环结束 最后结算一次!!!
+            if current_line_stripped:
+                is_continue_title = False
+            current_lines.append(current_line)
+    #           2.9 循环结束 最后结算一次!!!
+    if current_lines:
         chunks.append(
             {
                 "file_title": file_title,
                 "title": current_title,
-                "content": "\n".join(current_line)
+                "content": "\n".join(current_lines)
             }
         )
     #           2.10 返回chunks可以了
@@ -136,13 +135,19 @@ def _too_long_split(chunk):
 
     # 1.数据的清洗和处理
     content: str = chunk.get("content")
-    title: str = chunk.get("title")
+    title: str = chunk.get("title") or ""
     file_title: str = chunk.get("file_title")
-    clean_content: str = content[len(title):]  # 1 就是\n "\n" = 1 r"\n" = 2
-    sub_content_prefix = title + '\n'
+    # 1 就是\n "\n" = 1 r"\n" = 2
+    # 只有正文确实带标题前缀才移除，超长标题保留在元数据中。
+    prefix = title + "\n" if title else ""
+    clean_content = content.removeprefix(prefix) if prefix else content
+    sub_content_prefix = prefix if len(prefix) <= CHUNK_SIZE - CHUNK_OVERLAP - 1 else ""
+    if not clean_content.strip():
+        clean_content = content
+        sub_content_prefix = ""
     # 2.递归切割器
     splitter: RecursiveCharacterTextSplitter = RecursiveCharacterTextSplitter(
-        separators=['\n\n', '\n', '。', ',', '？', '?', '!', '！', '、'],
+        separators=['\n\n', '\n', '。', ',', '？', '?', '!', '！', '、', ''],
         chunk_size=CHUNK_SIZE - len(sub_content_prefix),
         chunk_overlap=CHUNK_OVERLAP,
     )
@@ -150,10 +155,11 @@ def _too_long_split(chunk):
     for part, sub_content in enumerate(splitter.split_text(clean_content), start=1):
         sub_chunks.append({
             "parent_title": title,
-            "title": f"{title}_{part}",
+            # 无章节标题时，用文档名加分片编号作为展示标题。
+            "title": f"{title or file_title or '未命名文档'}_{part}",
             "part": part,
             "file_title": file_title,
-            "content": sub_content_prefix + '\n' + sub_content
+            "content": sub_content_prefix + sub_content
         })
     logger.info(f"{title}标题对应切换，切成:{len(sub_chunks)}块")
     return sub_chunks
@@ -182,37 +188,33 @@ def _too_short_merge(refine_chunks):
             pre_chunk = next_chunk
             continue
 #         第二次开始判断是否需要合并 1.pre_chunk < 400 2.非空 同一个parent_title 3.合并长度小于1000
-        pre_content: str = pre_chunk.get("content")
-        if len(pre_content) < CHUNK_MIN:
-#             可以进行合并
-           logger.debug(f"{pre_chunk.get('title')}对应的内容content小于{CHUNK_MIN},可以继续坚持合并！")
-           pre_parent_title: str = pre_chunk.get("parent_title")
-           next_parent_title: str = next_chunk.get("parent_title")
-           if pre_parent_title == (pre_parent_title == next_parent_title):
-               logger.debug(f"{pre_chunk.get('title')}和next父标题相同，可以继续检查合并")
-               next_content = next_chunk.get("content")
-#              去掉 下一部分的前缀
-               if len(pre_content+next_content[len(next_content):]) < CHUNK_MIN:
-                   logger.debug(f"{pre_chunk.get('title')}和next合并后长度小于{CHUNK_MAX_SIZE},可以合并")
-                   pre_chunk['content'] = pre_content+next_content[len(next_content):]
-                   pre_chunk['part'] = next_chunk.get('part')
-               else:
-                   logger.debug(f"{pre_chunk.get('title')}和next合并后长度大于{CHUNK_MAX_SIZE},可以合并")
-                   final_chunks.append(pre_chunk)
-                   pre_chunk = next_chunk
-           else:
-                 logger.debug(f"{pre_chunk.get('title')}和next父标题不相同，不可以合并")
-                 final_chunks.append(pre_chunk)
-                 pre_chunk = next_chunk
-        else :
-            logger.debug(f"{pre_chunk.get('title')}对应的内容content大于{CHUNK_MIN},不可以合并！")
+        pre_content = pre_chunk["content"]
+        parent_title = pre_chunk.get("parent_title")
+        next_content = next_chunk["content"]
+        # 去掉 下一部分的前缀
+        if parent_title:
+            next_content = next_content.removeprefix(parent_title + "\n")
+        combined_content = pre_content + "\n" + next_content
+        # 可以进行合并：前块较短、同一章节的后续分片，且合并后不超过上限。
+        if (
+            len(pre_content) < CHUNK_MIN
+            and parent_title
+            and parent_title == next_chunk.get("parent_title")
+            and pre_chunk.get("file_title") == next_chunk.get("file_title")
+            and next_chunk.get("part", 0) > 1
+            and len(combined_content) <= CHUNK_MAX_SIZE
+        ):
+            # 保留合并块起始编号，避免 title 和 part 指向不同位置。
+            pre_chunk = {**pre_chunk, "content": combined_content}
+        else:
             final_chunks.append(pre_chunk)
             pre_chunk = next_chunk
     # 循环完毕
     # 可能1: 倒数第二个 pre 倒数第一个next 可以合并
     # 可能2: 倒数第二个 pre 倒数第一个next 不可以合并
 
-    final_chunks.append(pre_chunk)
+    if pre_chunk is not None:
+        final_chunks.append(pre_chunk)
     logger.info(f"进行短合并处理，处理完毕的长度为{len(final_chunks)}")
 
     return final_chunks
@@ -240,7 +242,7 @@ def refine_split_or_merge_chunks(chunks: list[dict[str, Any]]) -> list[dict[str,
             logger.debug(f"{chunk.get('title')}对应的切块内容长度大于600，触发二次切割")
             refine_chunks.extend(_too_long_split(chunk))
         else:
-            refine_chunks.append(chunk)
+            refine_chunks.append(chunk.copy())
             logger.debug(f"{chunk.get('title')}对应的切块内容长度小于600，不触发二次切割")
     logger.info(f"进行精细切割过长的进行二次切割，处理后长度为:{len(refine_chunks)}")
     # 2.过短的内容进行合并处理
@@ -252,7 +254,10 @@ def refine_split_or_merge_chunks(chunks: list[dict[str, Any]]) -> list[dict[str,
         if "parent_title" not in chunk:
             chunk["parent_title"] = chunk.get('title')
         if "part" not in chunk:
-            chunk["part"]
+            chunk["part"] = 1
+        # 只补展示标题，parent_title 仍反映文档原有的章节结构。
+        if not chunk.get("title"):
+            chunk["title"] = chunk.get("file_title") or "未命名文档"
     return refine_chunks
 
 
@@ -260,10 +265,10 @@ def refine_split_or_merge_chunks(chunks: list[dict[str, Any]]) -> list[dict[str,
 #            3.3 chunk - 没被切 也没有合并  parent_title =title part = 1 -> 默认补全
 # 4.数据备份处理 chunk json
 def backup_chunks(chunks: list[dict[str, Any]],md_path_obj:Path) :
-#     1.获取目标地址 md同级 chunk.json
-    chunk_json_obj:Path = md_path_obj.parent / 'chunks.json'
+#     1.获取目标地址 md同级 chunk.json（按文档命名为 <文档名>.chunks.json）
+    chunk_json_obj:Path = md_path_obj.with_suffix('.chunks.json')
 #     2.向指定的文件写入字符串
-    chunk_json_obj.write_text(data=json.dumps(chunks, ensure_ascii=False, indent=4))
+    chunk_json_obj.write_text(data=json.dumps(chunks, ensure_ascii=False, indent=4), encoding="utf-8")
     logger.info(f"已经将chunks备份到{str(chunk_json_obj)}")
 
 def split_document(state: ImportGraphState) -> ImportGraphState:

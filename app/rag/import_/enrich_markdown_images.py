@@ -11,7 +11,7 @@ from app.process.import_.agent.state import ImportGraphState
 from app.rag.import_.config import SUPPORTED_IMAGE_EXTENSIONS, SUB_MD_CONTENT_CONTEXT_LENGTH
 from app.shared.runtime.logger import logger, step_log
 from app.infra.model.model_providers import model_provider
-from app.infra.config.providers import infra_config
+from app.shared.config.lm_config import lm_config
 from app.shared.runtime.load_prompt import load_prompt
 import base64
 from mimetypes import guess_type
@@ -97,7 +97,9 @@ def call_vision_summary_images(images_context_list:list[tuple[str,Path,tuple[str
     # 字典
     images_summaries:dict[str,str] = {}
     # 4.1 获取视觉模型对象(infra vision...)
-    lv_model = model_provider.vision_model(model_name=infra_config.lm_config.lv_model)
+    if not lm_config.lv_model:
+        raise ValueError("请在 .env 中配置 VL_MODEL（支持图片输入的模型名称）")
+    lv_model = model_provider.vision_model(model_name=lm_config.lv_model)
     # 4.2 循环每张图片对应的上下文信息 (图片名,完成地址,(上,下文))
     for image_name,image_path_obj,image_content in images_context_list:
         # 访问限制 不能超过模型每分钟数量 3000 https://help.aliyun.com/zh/model-studio/rate-limit?spm=a2c4g.11186623.help-menu-2400256.d_0_0_4.5740d355MgCFPC
@@ -119,7 +121,7 @@ def call_vision_summary_images(images_context_list:list[tuple[str,Path,tuple[str
         image_summary:str =  chains.invoke([message])
         # 4.7 存储图片的函数  字典[图片名] = summary 结果要的字符串
         images_summaries[image_name] = image_summary
-        logger.debug(f"本次识别的图片名:{image_name},识别的语义为:{image_summary}")
+        logger.debug("图片摘要进度 {}/{}，已完成 {}", len(images_summaries), len(images_context_list), image_name)
     # 4.8 打印日志 返回结果 return 字典
     logger.info(f"完成图片的语义识别,本次识别的数量为:{len(images_summaries)}")
     return images_summaries
@@ -129,13 +131,13 @@ def call_vision_summary_images(images_context_list:list[tuple[str,Path,tuple[str
 def upload_to_minio_return_url(images_context_list:list[tuple[str,Path,tuple[str,str]]], file_name:str) -> dict[str,str]:
     images_url:dict[str,str] = {}
     # 5.1 获取minio的客户端对象 infra.函数 -> @property
-    minio_client:Minio = minio_gateway.minio
+    minio_client:Minio = minio_gateway.client()
     # 5.2 先根据固定的前缀查询存不存在图片  list_objects(桶名,前缀="图片固定的前缀infra/文件夹名") []
     # https://www.minio.org.cn/docs/minio/linux/developers/python/API.html#list_objects           一定要好好看官方文档 连一个/都不能查! 切记
     select_object_list:list[Object] =  minio_client.list_objects(
         bucket_name=minio_gateway.bucket_name,
         #  images_prefix = / 所以查不到!  prefix = 不能使用 /  后面+不+都行
-        prefix=minio_gateway.images_prefix[1:] + "/" + file_name,
+        prefix=minio_gateway.object_name(file_name, "") + "/",
         recursive=True
     )
     delete_object_list:list[DeleteObject] =  [DeleteObject(obj.object_name) for obj in select_object_list]
@@ -157,7 +159,7 @@ def upload_to_minio_return_url(images_context_list:list[tuple[str,Path,tuple[str
             #   /upload-images
             #       /文件名
             #           /图片名
-            object_name:str = minio_gateway.images_prefix + "/" + file_name + "/" + image_name
+            object_name:str = minio_gateway.object_name(file_name, image_name)
             minio_client.fput_object(
                 bucket_name=minio_gateway.bucket_name,
                 object_name=object_name,
@@ -166,12 +168,12 @@ def upload_to_minio_return_url(images_context_list:list[tuple[str,Path,tuple[str
             )
             # https://www.minio.org.cn/docs/minio/linux/developers/python/API.html#fput_object
             # 5.6 拼接每张图片对应的地址 infra (object_name -> /固定的图片前缀/文件夹名/文件名) -> url
-            image_url:str = minio_gateway.build_image_url(object_name=object_name)
+            image_url:str = minio_gateway.build_image_url(file_name, image_name)
             # 5.7 记录当前图片对应的地址 {[图片名],图片地址}
             images_url[image_name] = image_url
             logger.debug(f"{image_name}已经完成上传,对应地址为:{image_url}")
         except Exception as e:
-            logger.warning(f"{image_name}上传失败,跳过,继续下一张图片处理!")
+            logger.warning("{} 上传失败（{}），继续处理下一张", image_name, type(e).__name__)
             continue
     # 5.8 返回字典(图片名|图片地址) 打印日志
     return images_url
@@ -185,6 +187,8 @@ def replace_old_md_content(md_content:str,images_summaries:dict[str,str],images_
     for image_name,image_summary in  images_summaries.items():
         # 6.2 根据 图片名获取语义描述 图片名 / 语义 / 地址
         image_url:str = images_url.get(image_name)
+        if not image_url:
+            continue
         # 6.3 编译一个替换正则对象 ![.*?](.*? image_name .*?) 编译后的正则对象
         # ![](./image_name) -> ![语义](http...)
         image_re = re.compile(r"\!\[.*?\]\(.*?"+re.escape(image_name)+r".*?\)")
