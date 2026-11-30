@@ -2,16 +2,33 @@ import json
 from app.shared.runtime.logger import node_log
 from app.process.import_.agent.state import ImportGraphState
 from app.rag.import_.entry_service import resolve_input_file
+from app.shared.utils.task_utils import add_running_task, add_done_task, update_task_status, TASK_STATUS_PROCESSING
 
+"""
+  节点作用: 接收传入的文件地址(local_file_path)识别文件类型,修改对应的state
+  入参:  local_file_path / task_id
+  出参:  is_md_read_enabled is_pdf_read_enabled  md_path  pdf_path  file_title 
+  步骤:
+       0. 日志动作  @node_log + 任务列表记录 (进行中,已完成)
+       1. 获取state中数据 local_file_path task_id
+       2. 进行文件校验 local_file_path 是否为空
+       3. 根据地址判断文件类型,修改对应的state参数即可
+       4. 识别文件地址对应的文件名称
+       5. 返回结果和状态 
+"""
 @node_log("node_entry")
 def node_entry(state: ImportGraphState) -> ImportGraphState:
     """
     节点: 入口节点 (node_entry)
     为什么叫这个名字: 作为图的 Entry Point，负责接收外部输入并决定流程走向。
     """
+    # update_task_status(state['task_id'],TASK_STATUS_PROCESSING)
+    add_running_task(state["task_id"], "node_entry")
+
     # 记录节点状态 {task_id:{运行的节点}}
     # 调用业务
     state = resolve_input_file(state)
+    add_done_task(state["task_id"], "node_entry")
     # 记录节点状态 {task_id:{完成的节点}}
     return state
 

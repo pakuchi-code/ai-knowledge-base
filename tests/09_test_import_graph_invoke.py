@@ -1,6 +1,6 @@
 # 测试导入流程执行过程
 
-# 单个 -> node -> state
+# 单个 -> nodes -> state
 # 整体 -> 图 -> state
 # graph  invoke -> 日志 /  [ stream ]
 # state  -> graph - invoke -> 日志 -> milvus | output可视化文件
